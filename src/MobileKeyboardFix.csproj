@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>MobileKeyboardFix</AssemblyName>
+    <RootNamespace>MobileKeyboardFix</RootNamespace>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ReferenceDll Include="../refs/runtime/*.dll" />
+    <ReferenceDll Include="../refs/interop/*.dll" />
+    <Reference Include="@(ReferenceDll)" Private="false" />
+  </ItemGroup>
+</Project>
