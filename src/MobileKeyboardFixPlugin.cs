@@ -1,0 +1,154 @@
+using System;
+using BepInEx;
+using BepInEx.Unity.IL2CPP;
+using HarmonyLib;
+using UnityEngine;
+
+[BepInPlugin(PluginGuid, PluginName, PluginVersion)]
+public sealed class MobileKeyboardFixPlugin : BasePlugin
+{
+    public const string PluginGuid = "com.eouser.mobilekeyboardfix";
+    public const string PluginName = "Mobile Keyboard Fix";
+    public const string PluginVersion = "0.1.0";
+
+    private Harmony _harmony;
+    private static MobileKeyboardFixPlugin _instance;
+    private static float _nextDeviceScan;
+    private static float _nextInputLog;
+    private static bool _hasPhysicalKeyboard;
+    private static bool _hasPhysicalMouse;
+
+    public override void Load()
+    {
+        _instance = this;
+        _harmony = new Harmony(PluginGuid);
+
+        try
+        {
+            var hudType = AccessTools.TypeByName("HudManager");
+            var update = hudType == null ? null : AccessTools.Method(hudType, "Update");
+            if (update == null)
+            {
+                Log.LogWarning("[MobileKeyboardFix] HudManager.Update was not found. Device polling will use the fallback hook if available.");
+            }
+            else
+            {
+                var postfix = AccessTools.Method(typeof(MobileKeyboardFixPlugin), nameof(HudUpdatePostfix));
+                _harmony.Patch(update, postfix: new HarmonyMethod(postfix));
+                Log.LogInfo("[MobileKeyboardFix] Input monitor hook installed.");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.LogError("[MobileKeyboardFix] Could not install input monitor: " + ex);
+        }
+
+        Log.LogInfo("[MobileKeyboardFix] Loaded. Waiting for physical keyboard or mouse.");
+    }
+
+    private static void HudUpdatePostfix()
+    {
+        try
+        {
+            float now = Time.unscaledTime;
+            if (now >= _nextDeviceScan)
+            {
+                _nextDeviceScan = now + 1.5f;
+                ScanDevices();
+            }
+
+            if (_hasPhysicalKeyboard || _hasPhysicalMouse)
+                MonitorInput(now);
+        }
+        catch (Exception ex)
+        {
+            _instance?.Log.LogWarning("[MobileKeyboardFix] Update error: " + ex.GetType().Name + ": " + ex.Message);
+        }
+    }
+
+    private static void ScanDevices()
+    {
+        bool keyboard = AndroidInputDevices.HasPhysicalKeyboard();
+        bool mouse = AndroidInputDevices.HasPhysicalMouse();
+
+        if (keyboard != _hasPhysicalKeyboard)
+        {
+            _hasPhysicalKeyboard = keyboard;
+            _instance?.Log.LogInfo(keyboard
+                ? "[MobileKeyboardFix] Physical keyboard connected."
+                : "[MobileKeyboardFix] Physical keyboard disconnected.");
+        }
+
+        if (mouse != _hasPhysicalMouse)
+        {
+            _hasPhysicalMouse = mouse;
+            _instance?.Log.LogInfo(mouse
+                ? "[MobileKeyboardFix] Physical mouse connected."
+                : "[MobileKeyboardFix] Physical mouse disconnected.");
+        }
+    }
+
+    private static void MonitorInput(float now)
+    {
+        if (now < _nextInputLog)
+            return;
+
+        if (_hasPhysicalKeyboard)
+        {
+            string key = ReadPressedKey();
+            if (!string.IsNullOrEmpty(key))
+            {
+                _nextInputLog = now + 0.12f;
+                _instance?.Log.LogInfo("[MobileKeyboardFix] Key: " + key);
+            }
+        }
+
+        if (_hasPhysicalMouse)
+        {
+            if (Input.GetMouseButtonDown(0))
+            {
+                _nextInputLog = now + 0.12f;
+                _instance?.Log.LogInfo("[MobileKeyboardFix] Mouse: left click");
+            }
+            else if (Input.GetMouseButtonDown(1))
+            {
+                _nextInputLog = now + 0.12f;
+                _instance?.Log.LogInfo("[MobileKeyboardFix] Mouse: right click");
+            }
+            else if (Mathf.Abs(Input.mouseScrollDelta.y) > 0.01f)
+            {
+                _nextInputLog = now + 0.12f;
+                _instance?.Log.LogInfo("[MobileKeyboardFix] Mouse: scroll " + Input.mouseScrollDelta.y);
+            }
+        }
+    }
+
+    private static string ReadPressedKey()
+    {
+        KeyCode[] keys =
+        {
+            KeyCode.W, KeyCode.A, KeyCode.S, KeyCode.D,
+            KeyCode.UpArrow, KeyCode.DownArrow, KeyCode.LeftArrow, KeyCode.RightArrow,
+            KeyCode.Return, KeyCode.KeypadEnter, KeyCode.Escape,
+            KeyCode.Backspace, KeyCode.Tab, KeyCode.Space,
+            KeyCode.LeftShift, KeyCode.RightShift
+        };
+
+        foreach (KeyCode key in keys)
+        {
+            if (Input.GetKeyDown(key))
+                return key.ToString();
+        }
+
+        return null;
+    }
+
+    public override bool Unload()
+    {
+        _harmony?.UnpatchSelf();
+        _hasPhysicalKeyboard = false;
+        _hasPhysicalMouse = false;
+        Log.LogInfo("[MobileKeyboardFix] Unloaded.");
+        return true;
+    }
+}
