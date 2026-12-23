@@ -1,0 +1,39 @@
+name: Build Mobile Keyboard Fix
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    paths:
+      - "src/**"
+      - ".github/workflows/build.yml"
+      - "README.md"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download OnePlayer references
+        run: |
+          curl -L --fail --retry 3 \
+            "https://raw.githubusercontent.com/EoUserMan/The-Imitator/main/OnePlayer-refs.zip" \
+            -o OnePlayer-refs.zip
+          unzip -o OnePlayer-refs.zip -d .
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build plugin
+        run: dotnet build src/MobileKeyboardFix.csproj --configuration Release --verbosity minimal
+
+      - name: Upload plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: MobileKeyboardFix-DLL
+          path: src/bin/Release/net10.0/MobileKeyboardFix.dll
+          if-no-files-found: error
