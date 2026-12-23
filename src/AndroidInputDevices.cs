@@ -17,7 +17,6 @@ internal static class AndroidInputDevices
 
     private static bool HasPhysicalSource(int requiredSource)
     {
-#if UNITY_ANDROID && !UNITY_EDITOR
         AndroidJavaClass inputDeviceClass = null;
         try
         {
@@ -61,7 +60,6 @@ internal static class AndroidInputDevices
         {
             inputDeviceClass?.Dispose();
         }
-#endif
         return false;
     }
 }
