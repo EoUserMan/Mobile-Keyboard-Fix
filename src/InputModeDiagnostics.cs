@@ -36,11 +36,6 @@ internal static class InputModeDiagnostics
             {
                 if (type == null) continue;
                 string typeName = type.FullName ?? type.Name;
-                bool interestingType =
-                    Contains(typeName, "input") || Contains(typeName, "keyboard") ||
-                    Contains(typeName, "mouse") || Contains(typeName, "touch") ||
-                    Contains(typeName, "joystick") || Contains(typeName, "controller") ||
-                    Contains(typeName, "platform");
 
                 try
                 {
@@ -51,8 +46,7 @@ internal static class InputModeDiagnostics
                     foreach (MethodInfo method in type.GetMethods(flags))
                     {
                         string methodName = method.Name ?? "";
-                        if (!interestingType && !IsInteresting(methodName)) continue;
-                        if (!IsInteresting(methodName) && !interestingType) continue;
+                        if (!IsInteresting(methodName)) continue;
                         if (hits >= 160) break;
 
                         string parameters = string.Join(", ", Array.ConvertAll(
@@ -64,7 +58,7 @@ internal static class InputModeDiagnostics
 
                     foreach (FieldInfo field in type.GetFields(flags))
                     {
-                        if (!interestingType && !IsInteresting(field.Name)) continue;
+                        if (!IsInteresting(field.Name)) continue;
                         if (hits >= 160) break;
                         log.LogInfo("[MobileKeyboardFix][DISCOVERY] " + typeName + "." +
                                     field.Name + " : " + field.FieldType.Name);
@@ -73,7 +67,7 @@ internal static class InputModeDiagnostics
 
                     foreach (PropertyInfo property in type.GetProperties(flags))
                     {
-                        if (!interestingType && !IsInteresting(property.Name)) continue;
+                        if (!IsInteresting(property.Name)) continue;
                         if (hits >= 160) break;
                         log.LogInfo("[MobileKeyboardFix][DISCOVERY] " + typeName + "." +
                                     property.Name + " : " + property.PropertyType.Name);
