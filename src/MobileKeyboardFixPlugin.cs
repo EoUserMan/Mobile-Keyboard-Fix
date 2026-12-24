@@ -11,7 +11,7 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
 {
     public const string PluginGuid = "com.eouser.mobilekeyboardfix";
     public const string PluginName = "Mobile Keyboard Fix";
-    public const string PluginVersion = "0.2.0";
+    public const string PluginVersion = "0.3.0";
 
     private Harmony _harmony;
     private static MobileKeyboardFixPlugin _instance;
@@ -28,6 +28,8 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
     private static bool _keyboardWasMoving;
     private static Vector3 _lastMousePosition;
     private static float _lastMouseMoveAt;
+    private static int _movementHookCalls;
+    private static bool _movementHookInstalled;
 
     public override void Load()
     {
@@ -68,25 +70,31 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
 
         var method = physicsType.GetMethods(AccessTools.all).FirstOrDefault(m =>
         {
-            if (m.Name != "SetMoveVector") return false;
+            if (m.Name != "SetNormalizedVelocity") return false;
             var p = m.GetParameters();
             return p.Length == 1 && p[0].ParameterType == typeof(Vector2);
         });
 
         if (method == null)
         {
-            _instance.Log.LogWarning("[MobileKeyboardFix] PlayerPhysics.SetMoveVector(Vector2) not found.");
+            _instance.Log.LogWarning("[MobileKeyboardFix] PlayerPhysics.SetNormalizedVelocity(Vector2) not found.");
             return;
         }
 
-        _instance._harmony.Patch(method, prefix: new HarmonyMethod(AccessTools.Method(typeof(MobileKeyboardFixPlugin), nameof(SetMoveVectorPrefix))));
-        _instance.Log.LogInfo("[MobileKeyboardFix] WASD/arrow movement mapped into PlayerPhysics.SetMoveVector.");
+        _instance._harmony.Patch(method, prefix: new HarmonyMethod(AccessTools.Method(typeof(MobileKeyboardFixPlugin), nameof(SetNormalizedVelocityPrefix))));
+        _movementHookInstalled = true;
+        _instance.Log.LogInfo("[MobileKeyboardFix] WASD/arrow movement hook installed on PlayerPhysics.SetNormalizedVelocity(Vector2).");
     }
 
-    private static bool SetMoveVectorPrefix(ref Vector2 __0)
+    private static bool SetNormalizedVelocityPrefix(ref Vector2 __0)
     {
+        _movementHookCalls++;
         if (_keyboardMove.sqrMagnitude > 0.001f)
+        {
             __0 = _keyboardMove;
+            if (_movementHookCalls == 1 || _movementHookCalls % 300 == 0)
+                _instance?.Log.LogInfo("[MobileKeyboardFix] Movement input applied: " + __0);
+        }
         return true;
     }
 
@@ -221,11 +229,12 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
     {
         if (Event.current == null || Event.current.type != EventType.Repaint) return;
         GUI.depth = 0;
-        GUI.Box(new Rect(12f, 12f, 310f, 126f), "Mobile Keyboard Fix");
-        GUI.Label(new Rect(22f, 38f, 290f, 20f), "Teclado: " + (_hasPhysicalKeyboard ? "CONECTADO" : "não detectado"));
-        GUI.Label(new Rect(22f, 58f, 290f, 20f), "Mouse: " + (_hasPhysicalMouse ? "CONECTADO" : "não detectado"));
-        GUI.Label(new Rect(22f, 78f, 290f, 20f), "Teclas: " + _heldKeys);
-        GUI.Label(new Rect(22f, 98f, 290f, 20f), _lastInput);
+        GUI.Box(new Rect(12f, 12f, 330f, 146f), "Mobile Keyboard Fix v0.3.0");
+        GUI.Label(new Rect(22f, 38f, 310f, 20f), "Teclado: " + (_hasPhysicalKeyboard ? "CONECTADO" : "nao detectado"));
+        GUI.Label(new Rect(22f, 58f, 310f, 20f), "Mouse: " + (_hasPhysicalMouse ? "CONECTADO" : "nao detectado"));
+        GUI.Label(new Rect(22f, 78f, 310f, 20f), "Hook movimento: " + (_movementHookInstalled ? "INSTALADO" : "NAO INSTALADO"));
+        GUI.Label(new Rect(22f, 98f, 310f, 20f), "Chamadas: " + _movementHookCalls);
+        GUI.Label(new Rect(22f, 118f, 310f, 20f), "Teclas: " + _heldKeys + " | " + _lastInput);
     }
 
     public override bool Unload()
@@ -234,6 +243,8 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
         HeldKeys.Clear();
         _keyboardMove = Vector2.zero;
         _keyboardWasMoving = false;
+        _movementHookCalls = 0;
+        _movementHookInstalled = false;
         _hasPhysicalKeyboard = false;
         _hasPhysicalMouse = false;
         _discoveryStarted = false;
