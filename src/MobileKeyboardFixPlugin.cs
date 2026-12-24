@@ -18,6 +18,7 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
     private static bool _hasPhysicalKeyboard;
     private static bool _hasPhysicalMouse;
     private static bool _discoveryStarted;
+    private static string _lastInput = "Aguardando entrada";
 
     public override void Load()
     {
@@ -37,6 +38,18 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
                 var postfix = AccessTools.Method(typeof(MobileKeyboardFixPlugin), nameof(HudUpdatePostfix));
                 _harmony.Patch(update, postfix: new HarmonyMethod(postfix));
                 Log.LogInfo("[MobileKeyboardFix] Input monitor hook installed.");
+            }
+
+            var onGui = hudType == null ? null : AccessTools.Method(hudType, "OnGUI");
+            if (onGui != null)
+            {
+                var guiPostfix = AccessTools.Method(typeof(MobileKeyboardFixPlugin), nameof(HudOnGUIPostfix));
+                _harmony.Patch(onGui, postfix: new HarmonyMethod(guiPostfix));
+                Log.LogInfo("[MobileKeyboardFix] On-screen diagnostics installed.");
+            }
+            else
+            {
+                Log.LogWarning("[MobileKeyboardFix] HudManager.OnGUI was not found; overlay unavailable.");
             }
         }
         catch (Exception ex)
@@ -105,6 +118,7 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
             if (!string.IsNullOrEmpty(key))
             {
                 _nextInputLog = now + 0.12f;
+                _lastInput = "Tecla: " + key;
                 _instance?.Log.LogInfo("[MobileKeyboardFix] Key: " + key);
             }
         }
@@ -114,19 +128,36 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
             if (Input.GetMouseButtonDown(0))
             {
                 _nextInputLog = now + 0.12f;
+                _lastInput = "Mouse: clique esquerdo";
                 _instance?.Log.LogInfo("[MobileKeyboardFix] Mouse: left click");
             }
             else if (Input.GetMouseButtonDown(1))
             {
                 _nextInputLog = now + 0.12f;
+                _lastInput = "Mouse: clique direito";
                 _instance?.Log.LogInfo("[MobileKeyboardFix] Mouse: right click");
             }
             else if (Mathf.Abs(Input.mouseScrollDelta.y) > 0.01f)
             {
                 _nextInputLog = now + 0.12f;
+                _lastInput = "Mouse: scroll " + Input.mouseScrollDelta.y;
                 _instance?.Log.LogInfo("[MobileKeyboardFix] Mouse: scroll " + Input.mouseScrollDelta.y);
             }
         }
+    }
+
+    private static void HudOnGUIPostfix()
+    {
+        if (Event.current == null || Event.current.type != EventType.Repaint)
+            return;
+
+        GUI.depth = 0;
+        GUI.Box(new Rect(12f, 12f, 300f, 104f), "Mobile Keyboard Fix");
+        GUI.Label(new Rect(22f, 38f, 280f, 20f),
+            "Teclado: " + (_hasPhysicalKeyboard ? "CONECTADO" : "não detectado"));
+        GUI.Label(new Rect(22f, 58f, 280f, 20f),
+            "Mouse: " + (_hasPhysicalMouse ? "CONECTADO" : "não detectado"));
+        GUI.Label(new Rect(22f, 78f, 280f, 20f), _lastInput);
     }
 
     private static string ReadPressedKey()
