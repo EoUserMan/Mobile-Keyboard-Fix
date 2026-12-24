@@ -79,7 +79,7 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
             return;
         }
 
-        _harmony.Patch(method, prefix: new HarmonyMethod(AccessTools.Method(typeof(MobileKeyboardFixPlugin), nameof(SetMoveVectorPrefix))));
+        _instance._harmony.Patch(method, prefix: new HarmonyMethod(AccessTools.Method(typeof(MobileKeyboardFixPlugin), nameof(SetMoveVectorPrefix))));
         _instance.Log.LogInfo("[MobileKeyboardFix] WASD/arrow movement mapped into PlayerPhysics.SetMoveVector.");
     }
 
