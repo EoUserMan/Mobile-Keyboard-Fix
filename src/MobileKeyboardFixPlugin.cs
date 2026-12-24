@@ -17,6 +17,7 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
     private static float _nextInputLog;
     private static bool _hasPhysicalKeyboard;
     private static bool _hasPhysicalMouse;
+    private static bool _discoveryStarted;
 
     public override void Load()
     {
@@ -51,6 +52,11 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
         try
         {
             float now = Time.unscaledTime;
+            if (!_discoveryStarted)
+            {
+                _discoveryStarted = true;
+                InputModeDiagnostics.Scan(_instance.Log);
+            }
             if (now >= _nextDeviceScan)
             {
                 _nextDeviceScan = now + 1.5f;
@@ -148,6 +154,7 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
         _harmony?.UnpatchSelf();
         _hasPhysicalKeyboard = false;
         _hasPhysicalMouse = false;
+        _discoveryStarted = false;
         Log.LogInfo("[MobileKeyboardFix] Unloaded.");
         return true;
     }
