@@ -49,14 +49,14 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
             if (onGui != null)
                 _harmony.Patch(onGui, postfix: new HarmonyMethod(AccessTools.Method(typeof(MobileKeyboardFixPlugin), nameof(HudOnGUIPostfix))));
 
-            InstallMovementMapping();
+            // Movement hook temporarily disabled: the first runtime test crashed when entering a room.
         }
         catch (Exception ex)
         {
             Log.LogError("[MobileKeyboardFix] Hook installation failed: " + ex);
         }
 
-        Log.LogInfo("[MobileKeyboardFix] Loaded. Automatic key polling and movement mapping enabled.");
+        Log.LogInfo("[MobileKeyboardFix] Loaded. Keyboard/mouse diagnostics enabled; movement hook temporarily disabled for stability.");
     }
 
     private static void InstallMovementMapping()
@@ -232,7 +232,7 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
         GUI.Box(new Rect(12f, 12f, 330f, 146f), "Mobile Keyboard Fix v0.3.0");
         GUI.Label(new Rect(22f, 38f, 310f, 20f), "Teclado: " + (_hasPhysicalKeyboard ? "CONECTADO" : "nao detectado"));
         GUI.Label(new Rect(22f, 58f, 310f, 20f), "Mouse: " + (_hasPhysicalMouse ? "CONECTADO" : "nao detectado"));
-        GUI.Label(new Rect(22f, 78f, 310f, 20f), "Hook movimento: " + (_movementHookInstalled ? "INSTALADO" : "NAO INSTALADO"));
+        GUI.Label(new Rect(22f, 78f, 310f, 20f), "Hook movimento: DESATIVADO (modo seguro)");
         GUI.Label(new Rect(22f, 98f, 310f, 20f), "Chamadas: " + _movementHookCalls);
         GUI.Label(new Rect(22f, 118f, 310f, 20f), "Teclas: " + _heldKeys + " | " + _lastInput);
     }
