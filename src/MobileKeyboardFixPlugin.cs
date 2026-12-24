@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using BepInEx;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
@@ -9,16 +11,23 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
 {
     public const string PluginGuid = "com.eouser.mobilekeyboardfix";
     public const string PluginName = "Mobile Keyboard Fix";
-    public const string PluginVersion = "0.1.0";
+    public const string PluginVersion = "0.2.0";
 
     private Harmony _harmony;
     private static MobileKeyboardFixPlugin _instance;
     private static float _nextDeviceScan;
-    private static float _nextInputLog;
     private static bool _hasPhysicalKeyboard;
     private static bool _hasPhysicalMouse;
     private static bool _discoveryStarted;
-    private static string _lastInput = "Aguardando entrada";
+    private static string _lastInput = "Aguardando teclado/mouse";
+    private static string _heldKeys = "nenhuma";
+    private static readonly KeyCode[] AllKeys = Enum.GetValues(typeof(KeyCode)).Cast<KeyCode>()
+        .Where(k => k != KeyCode.None).ToArray();
+    private static readonly HashSet<KeyCode> HeldKeys = new HashSet<KeyCode>();
+    private static Vector2 _keyboardMove;
+    private static bool _keyboardWasMoving;
+    private static Vector3 _lastMousePosition;
+    private static float _lastMouseMoveAt;
 
     public override void Load()
     {
@@ -29,35 +38,56 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
         {
             var hudType = AccessTools.TypeByName("HudManager");
             var update = hudType == null ? null : AccessTools.Method(hudType, "Update");
-            if (update == null)
-            {
-                Log.LogWarning("[MobileKeyboardFix] HudManager.Update was not found. Device polling will use the fallback hook if available.");
-            }
+            if (update != null)
+                _harmony.Patch(update, postfix: new HarmonyMethod(AccessTools.Method(typeof(MobileKeyboardFixPlugin), nameof(HudUpdatePostfix))));
             else
-            {
-                var postfix = AccessTools.Method(typeof(MobileKeyboardFixPlugin), nameof(HudUpdatePostfix));
-                _harmony.Patch(update, postfix: new HarmonyMethod(postfix));
-                Log.LogInfo("[MobileKeyboardFix] Input monitor hook installed.");
-            }
+                Log.LogWarning("[MobileKeyboardFix] HudManager.Update not found.");
 
             var onGui = hudType == null ? null : AccessTools.Method(hudType, "OnGUI");
             if (onGui != null)
-            {
-                var guiPostfix = AccessTools.Method(typeof(MobileKeyboardFixPlugin), nameof(HudOnGUIPostfix));
-                _harmony.Patch(onGui, postfix: new HarmonyMethod(guiPostfix));
-                Log.LogInfo("[MobileKeyboardFix] On-screen diagnostics installed.");
-            }
-            else
-            {
-                Log.LogWarning("[MobileKeyboardFix] HudManager.OnGUI was not found; overlay unavailable.");
-            }
+                _harmony.Patch(onGui, postfix: new HarmonyMethod(AccessTools.Method(typeof(MobileKeyboardFixPlugin), nameof(HudOnGUIPostfix))));
+
+            InstallMovementMapping();
         }
         catch (Exception ex)
         {
-            Log.LogError("[MobileKeyboardFix] Could not install input monitor: " + ex);
+            Log.LogError("[MobileKeyboardFix] Hook installation failed: " + ex);
         }
 
-        Log.LogInfo("[MobileKeyboardFix] Loaded. Waiting for physical keyboard or mouse.");
+        Log.LogInfo("[MobileKeyboardFix] Loaded. Automatic key polling and movement mapping enabled.");
+    }
+
+    private static void InstallMovementMapping()
+    {
+        Type physicsType = AccessTools.TypeByName("PlayerPhysics");
+        if (physicsType == null)
+        {
+            _instance.Log.LogWarning("[MobileKeyboardFix] PlayerPhysics type not found; WASD movement mapping unavailable.");
+            return;
+        }
+
+        var method = physicsType.GetMethods(AccessTools.all).FirstOrDefault(m =>
+        {
+            if (m.Name != "SetMoveVector") return false;
+            var p = m.GetParameters();
+            return p.Length == 1 && p[0].ParameterType == typeof(Vector2);
+        });
+
+        if (method == null)
+        {
+            _instance.Log.LogWarning("[MobileKeyboardFix] PlayerPhysics.SetMoveVector(Vector2) not found.");
+            return;
+        }
+
+        _harmony.Patch(method, prefix: new HarmonyMethod(AccessTools.Method(typeof(MobileKeyboardFixPlugin), nameof(SetMoveVectorPrefix))));
+        _instance.Log.LogInfo("[MobileKeyboardFix] WASD/arrow movement mapped into PlayerPhysics.SetMoveVector.");
+    }
+
+    private static bool SetMoveVectorPrefix(ref Vector2 __0)
+    {
+        if (_keyboardMove.sqrMagnitude > 0.001f)
+            __0 = _keyboardMove;
+        return true;
     }
 
     private static void HudUpdatePostfix()
@@ -70,18 +100,19 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
                 _discoveryStarted = true;
                 InputModeDiagnostics.Scan(_instance.Log);
             }
+
             if (now >= _nextDeviceScan)
             {
                 _nextDeviceScan = now + 1.5f;
                 ScanDevices();
             }
 
-            if (_hasPhysicalKeyboard || _hasPhysicalMouse)
-                MonitorInput(now);
+            PollKeyboard(now);
+            PollMouse(now);
         }
         catch (Exception ex)
         {
-            _instance?.Log.LogWarning("[MobileKeyboardFix] Update error: " + ex.GetType().Name + ": " + ex.Message);
+            _instance?.Log.LogWarning("[MobileKeyboardFix] Input poll error: " + ex.GetType().Name + ": " + ex.Message);
         }
     }
 
@@ -93,100 +124,119 @@ public sealed class MobileKeyboardFixPlugin : BasePlugin
         if (keyboard != _hasPhysicalKeyboard)
         {
             _hasPhysicalKeyboard = keyboard;
-            _instance?.Log.LogInfo(keyboard
-                ? "[MobileKeyboardFix] Physical keyboard connected."
-                : "[MobileKeyboardFix] Physical keyboard disconnected.");
+            _instance?.Log.LogInfo(keyboard ? "[MobileKeyboardFix] Physical keyboard connected." : "[MobileKeyboardFix] Physical keyboard disconnected.");
+            _lastInput = keyboard ? "Teclado conectado" : "Teclado desconectado";
         }
 
         if (mouse != _hasPhysicalMouse)
         {
             _hasPhysicalMouse = mouse;
-            _instance?.Log.LogInfo(mouse
-                ? "[MobileKeyboardFix] Physical mouse connected."
-                : "[MobileKeyboardFix] Physical mouse disconnected.");
+            _instance?.Log.LogInfo(mouse ? "[MobileKeyboardFix] Physical mouse connected." : "[MobileKeyboardFix] Physical mouse disconnected.");
+            _lastInput = mouse ? "Mouse conectado" : "Mouse desconectado";
         }
     }
 
-    private static void MonitorInput(float now)
+    private static void PollKeyboard(float now)
     {
-        if (now < _nextInputLog)
-            return;
+        Vector2 direction = Vector2.zero;
+        AddKeyDirection(KeyCode.A, KeyCode.LeftArrow, Vector2.left, ref direction);
+        AddKeyDirection(KeyCode.D, KeyCode.RightArrow, Vector2.right, ref direction);
+        AddKeyDirection(KeyCode.W, KeyCode.UpArrow, Vector2.up, ref direction);
+        AddKeyDirection(KeyCode.S, KeyCode.DownArrow, Vector2.down, ref direction);
 
-        if (_hasPhysicalKeyboard)
+        bool moving = direction.sqrMagnitude > 0.001f;
+        _keyboardMove = moving ? Vector2.ClampMagnitude(direction, 1f) : Vector2.zero;
+
+        if (moving || _keyboardWasMoving)
         {
-            string key = ReadPressedKey();
-            if (!string.IsNullOrEmpty(key))
+            string current = string.Join("+", HeldKeys.Where(IsMovementKey).Select(k => k.ToString()));
+            _heldKeys = string.IsNullOrEmpty(current) ? "nenhuma" : current;
+            _lastInput = moving ? "Movendo: " + _heldKeys : "Movimento liberado";
+        }
+        _keyboardWasMoving = moving;
+
+        foreach (KeyCode key in AllKeys)
+        {
+            bool down;
+            try { down = Input.GetKey(key); }
+            catch { continue; }
+
+            if (down)
             {
-                _nextInputLog = now + 0.12f;
-                _lastInput = "Tecla: " + key;
-                _instance?.Log.LogInfo("[MobileKeyboardFix] Key: " + key);
+                if (HeldKeys.Add(key))
+                {
+                    _lastInput = "Tecla pressionada: " + key;
+                    if (IsActionKey(key))
+                        _instance?.Log.LogInfo("[MobileKeyboardFix] Key down: " + key);
+                }
+            }
+            else if (HeldKeys.Remove(key))
+            {
+                _lastInput = "Tecla solta: " + key;
+                if (IsActionKey(key))
+                    _instance?.Log.LogInfo("[MobileKeyboardFix] Key up: " + key);
             }
         }
+    }
 
-        if (_hasPhysicalMouse)
+    private static void AddKeyDirection(KeyCode primary, KeyCode alternate, Vector2 vector, ref Vector2 direction)
+    {
+        if (Input.GetKey(primary) || Input.GetKey(alternate))
+            direction += vector;
+    }
+
+    private static bool IsMovementKey(KeyCode key)
+    {
+        return key == KeyCode.W || key == KeyCode.A || key == KeyCode.S || key == KeyCode.D ||
+               key == KeyCode.UpArrow || key == KeyCode.DownArrow ||
+               key == KeyCode.LeftArrow || key == KeyCode.RightArrow;
+    }
+
+    private static bool IsActionKey(KeyCode key)
+    {
+        return key == KeyCode.Return || key == KeyCode.KeypadEnter || key == KeyCode.Escape ||
+               key == KeyCode.Backspace || key == KeyCode.Tab || key == KeyCode.Space;
+    }
+
+    private static void PollMouse(float now)
+    {
+        if (Input.GetMouseButtonDown(0)) _lastInput = "Mouse: clique esquerdo";
+        else if (Input.GetMouseButtonDown(1)) _lastInput = "Mouse: clique direito";
+        else if (Input.GetMouseButtonDown(2)) _lastInput = "Mouse: clique do meio";
+
+        Vector3 position = Input.mousePosition;
+        if ((position - _lastMousePosition).sqrMagnitude > 4f)
         {
-            if (Input.GetMouseButtonDown(0))
-            {
-                _nextInputLog = now + 0.12f;
-                _lastInput = "Mouse: clique esquerdo";
-                _instance?.Log.LogInfo("[MobileKeyboardFix] Mouse: left click");
-            }
-            else if (Input.GetMouseButtonDown(1))
-            {
-                _nextInputLog = now + 0.12f;
-                _lastInput = "Mouse: clique direito";
-                _instance?.Log.LogInfo("[MobileKeyboardFix] Mouse: right click");
-            }
-            else if (Mathf.Abs(Input.mouseScrollDelta.y) > 0.01f)
-            {
-                _nextInputLog = now + 0.12f;
-                _lastInput = "Mouse: scroll " + Input.mouseScrollDelta.y;
-                _instance?.Log.LogInfo("[MobileKeyboardFix] Mouse: scroll " + Input.mouseScrollDelta.y);
-            }
+            _lastMousePosition = position;
+            _lastMouseMoveAt = now;
+            _lastInput = "Mouse movendo";
         }
+
+        Vector2 scroll = Input.mouseScrollDelta;
+        if (Mathf.Abs(scroll.y) > 0.01f)
+            _lastInput = "Mouse scroll: " + scroll.y;
     }
 
     private static void HudOnGUIPostfix()
     {
-        if (Event.current == null || Event.current.type != EventType.Repaint)
-            return;
-
+        if (Event.current == null || Event.current.type != EventType.Repaint) return;
         GUI.depth = 0;
-        GUI.Box(new Rect(12f, 12f, 300f, 104f), "Mobile Keyboard Fix");
-        GUI.Label(new Rect(22f, 38f, 280f, 20f),
-            "Teclado: " + (_hasPhysicalKeyboard ? "CONECTADO" : "não detectado"));
-        GUI.Label(new Rect(22f, 58f, 280f, 20f),
-            "Mouse: " + (_hasPhysicalMouse ? "CONECTADO" : "não detectado"));
-        GUI.Label(new Rect(22f, 78f, 280f, 20f), _lastInput);
-    }
-
-    private static string ReadPressedKey()
-    {
-        KeyCode[] keys =
-        {
-            KeyCode.W, KeyCode.A, KeyCode.S, KeyCode.D,
-            KeyCode.UpArrow, KeyCode.DownArrow, KeyCode.LeftArrow, KeyCode.RightArrow,
-            KeyCode.Return, KeyCode.KeypadEnter, KeyCode.Escape,
-            KeyCode.Backspace, KeyCode.Tab, KeyCode.Space,
-            KeyCode.LeftShift, KeyCode.RightShift
-        };
-
-        foreach (KeyCode key in keys)
-        {
-            if (Input.GetKeyDown(key))
-                return key.ToString();
-        }
-
-        return null;
+        GUI.Box(new Rect(12f, 12f, 310f, 126f), "Mobile Keyboard Fix");
+        GUI.Label(new Rect(22f, 38f, 290f, 20f), "Teclado: " + (_hasPhysicalKeyboard ? "CONECTADO" : "não detectado"));
+        GUI.Label(new Rect(22f, 58f, 290f, 20f), "Mouse: " + (_hasPhysicalMouse ? "CONECTADO" : "não detectado"));
+        GUI.Label(new Rect(22f, 78f, 290f, 20f), "Teclas: " + _heldKeys);
+        GUI.Label(new Rect(22f, 98f, 290f, 20f), _lastInput);
     }
 
     public override bool Unload()
     {
         _harmony?.UnpatchSelf();
+        HeldKeys.Clear();
+        _keyboardMove = Vector2.zero;
+        _keyboardWasMoving = false;
         _hasPhysicalKeyboard = false;
         _hasPhysicalMouse = false;
         _discoveryStarted = false;
-        Log.LogInfo("[MobileKeyboardFix] Unloaded.");
         return true;
     }
 }
